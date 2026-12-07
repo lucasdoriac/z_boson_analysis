@@ -318,6 +318,7 @@ void PlotSkewnessRelativeDiff(){
     frame->GetYaxis()->SetTitle("#Delta #gamma_{i}");
     frame->GetYaxis()->CenterTitle(true);
     frame->GetYaxis()->SetTitleOffset(1.4);
+    frame->GetXaxis()->SetLabelSize(0.05);
 
     //Draw only the axis frame.
     frame->Draw("AXIS");
@@ -436,6 +437,7 @@ void PlotPtRelativeDiff(){
     frame->GetYaxis()->SetTitle("#Delta #LT p^{rel}_{T} #GT^{i}");
     frame->GetYaxis()->CenterTitle(true);
     frame->GetYaxis()->SetTitleOffset(1.4);
+    frame->GetXaxis()->SetLabelSize(0.05);
 
     //Draw only the axis frame.
     frame->Draw("AXIS");
