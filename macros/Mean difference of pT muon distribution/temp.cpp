@@ -15,6 +15,7 @@
 #include <TLorentzVector.h>
 #include <TChain.h>
 #include <iostream>
+#include <iomanip>
 #include <fstream>
 #include <cstdio>
 #include <string>
@@ -26,13 +27,16 @@
 #include "../../headers/basicFormatting.h"
 
 
+using namespace std;
+
+
 //---Macro settings
 std::string plot_extension = ".png"; // ".png" for regular development and ".pdf" for final quality plots
 std::string BasePath = "/home/lucas/Documents/CMS/z_boson_analysis/"; //IFT
 //std::string BasePath = "/home/lucasdoriac/z_boson_analysis/data/"; //Home
 
 
-//Good Selection values
+//Good selection threshold values
 const double maxZvtx = 15.0;
 
 const double minZ_Mass = 60.;
@@ -178,22 +182,13 @@ std::vector<std::pair<double, double>> CentralitySet = {
 };
 
 //Other centrality bin sets in case we want to study:
-std::vector<std::pair<double, double>> CentralitySet2 = {
+/*std::vector<std::pair<double, double>> CentralitySet = {
     {0., 10.},
     {10., 30.},
     {30., 50.},
     {50., 100.},
     {0., 100.}
-};
-
-std::vector<std::pair<double, double>> CentralitySet3 = {
-    {0., 10.},
-    {10., 20.},
-    {20., 30.},
-    {30., 40.},
-    {40., 100.},
-    {0., 100.}
-};
+};*/
 
 
 //Global variable for the ppRef pT difference:
@@ -201,7 +196,9 @@ double ppRefMeanPtDiff = 0.0;
 double ppRefMeanPtDiffError = 0.0;
 
 
-struct DistributionStatistics {
+//Struct to hold muon pT distribution statistics.
+struct MuonPtDistributionStatistics {//Later we need to add skewness and kurtosis measurement error.
+    size_t N;
     double mean;
     double meanError;
     double variance;
@@ -210,12 +207,28 @@ struct DistributionStatistics {
 };
 
 
-//Now a vector of struct for each centrality bin maybe...?
-std::vector<DistributionStatistics> PbPbMeanPtDiffStats;
+//Struct to store final results
+struct FinalResults {
+    int year;
+
+    int lowCent;
+    int highCent;
+
+    MuonPtDistributionStatistics MuPlStats;
+    MuonPtDistributionStatistics MuMiStats;
+
+    double meanPtDiff;
+    double meanPtDiffError;
+};
 
 
-//Goes over the TTree and store the muon pT values.
-void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double highCent);
+//Goes over the TTree, store the muon pT values in a vector and calculate statistics from it.
+void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double highCent, std::ofstream& outputFile);
+
+std::pair<double, double> GetMean(const std::vector<double>& MuPl_values, const std::vector<double>& MuMi_values);
+MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values, double mean);
+
+void WriteYearResultsToFile();
 
 
 //---Main function()
@@ -223,11 +236,24 @@ void temp(){
 
     gROOT->SetBatch(kTRUE);
 
-    //Calculate mean pT difference for ppRef2024 dataset.
-    //This will be used as a reference for the PbPb datasets.
-    CalculateMeanPtDifference(datasets[0], 0., 100.); //ppRef2024 dataset
+    //Output file to store the results of the mean pT difference calculations.
+    ofstream outputFile("MeanPtDifferenceResults.txt");
+    if(!outputFile.is_open()){//Just to protect against any issues with file opening.
+        cerr << "Error opening output file!" << endl;
+        return;
+    }
+    //Write header to output file.
+    outputFile << "============================================================\n";
+    outputFile << "              MEAN PT DIFFERENCE RESULTS\n";
+    outputFile << "============================================================\n\n";
+    outputFile << fixed << setprecision(8);
+
+
+    //Calculate mean pT difference for ppRef2024 dataset. This will be used as a reference for the PbPb datasets.
+    CalculateMeanPtDifference(datasets[0], 0., 100., outputFile); //ppRef2024 dataset
     
 
+    //Now for the PbPb datasets.
     for(int year = 1; year <= 4; ++year){//Start processing the PbPb datasets for each year and centrality bin.
 
         /*
@@ -243,14 +269,17 @@ void temp(){
             << "> Centrality bin: " << cBin.first << "-" << cBin.second << "%"
             << std::endl;
 
-            CalculateMeanPtDifference(datasets[year], cBin.first, cBin.second);
+            CalculateMeanPtDifference(datasets[year], cBin.first, cBin.second, outputFile);
         }
-    }
 
+    }//End of PbPb dataset loop.
+
+
+    outputFile.close();
 }
 
 
-void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double highCent) {
+void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double highCent, std::ofstream& outputFile) {
 
     // Load root file.
     std::string fullPath = dataset.basePath + dataset.filePattern;
@@ -349,6 +378,7 @@ void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double hi
     std::vector<double> MuPl_pT_values;
     std::vector<double> MuMi_pT_values;
 
+
     //Muon-level selection variables
     double ptplus, ptminus;
     double etaplus, etaminus;
@@ -419,6 +449,7 @@ void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double hi
             //End of good selection for dimuon candidate j of event i.
             
             //Fill each histogram with respective muon pT.
+            //Later i'll want to save these histograms to a ROOT file.
             h_MuPl->Fill(ptplus);
             h_MuMi->Fill(ptminus);
 
@@ -446,61 +477,155 @@ void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double hi
     //Print n of dimuons for this centrality bin
     std::cout << "\n> Number of dimuons in centrality bin " << lowCent << "-" << highCent << "%: " << h_MuPl->GetEntries() << std::endl;
 
-    //Calculate mean pT and errors.
+    //Calculate mean pT and errors from the vectors created on the event loop.
+    /*double meanPtPlus = 0.0;
+    double meanPtMinus = 0.0;
+    size_t nMuPl = MuPl_pT_values.size();
+    size_t nMuMi = MuMi_pT_values.size();
+        
+    if(nMuPl != nMuMi || nMuPl <= 0 || nMuMi <= 0){//Reality check: the number of MuPl and MuMi entries should be the same and greater than zero.
+        std::cerr << "Error: Number of MuPl and MuMi entries do not match or are non-positive." << std::endl;
+        std::cerr << "Error: Number of MuPl: " << nMuPl << ", Number of MuMi: " << nMuMi << std::endl;
+        return;
+    }
+
+    for(const auto& pt : MuPl_pT_values) meanPtPlus += pt;
+    for(const auto& pt : MuMi_pT_values) meanPtMinus += pt;
+
+    //Calculate the mean of each distribution.
+    meanPtPlus /= nMuPl;
+    meanPtMinus /= nMuMi;
+    //---*/
+    auto [meanPtPlus, meanPtMinus] = GetMean(MuPl_pT_values, MuMi_pT_values);
+
+
+    //With the mean values we can calculate any other statistics we want.
+    MuonPtDistributionStatistics MuPlStats = GetStatistics(MuPl_pT_values, meanPtPlus);
+    MuonPtDistributionStatistics MuMiStats = GetStatistics(MuMi_pT_values, meanPtMinus);
+    
+    if(dataset.system == CollisionSystem::ppRef){
+    
+        ppRefMeanPtDiff = meanPtPlus - meanPtMinus;
+        ppRefMeanPtDiffError = std::sqrt(std::pow(MuPlStats.meanError, 2) + std::pow(MuMiStats.meanError, 2));
+
+        // Write results to TXT file.
+        outputFile << "------------------------------------------------------------\n";
+        outputFile << "Dataset: " << dataset.name << "\n";
+        outputFile << "Year: " << dataset.year << "\n";
+        //outputFile << "Trigger applied: " << (dataset.applyTrigger ? "Yes" : "No") << "\n";
+        outputFile << "Number of dimuons in this cBin = " << MuPlStats.N << std::endl;
+
+        outputFile << "MUON PLUS:\n";
+        outputFile << "  Mean pT           = " << MuPlStats.mean << " GeV\n";
+        outputFile << "  Mean error        = " << MuPlStats.meanError << " GeV\n";
+        outputFile << "  Variance          = " << MuPlStats.variance << "\n";
+        outputFile << "  Skewness          = " << MuPlStats.skewness << "\n";
+        outputFile << "  Kurtosis          = " << MuPlStats.kurtosis << "\n\n";
+
+        outputFile << "MUON MINUS:\n";
+        outputFile << "  Mean pT           = " << MuMiStats.mean << " GeV\n";
+        outputFile << "  Mean error        = " << MuMiStats.meanError << " GeV\n";
+        outputFile << "  Variance          = " << MuMiStats.variance << "\n";
+        outputFile << "  Skewness          = " << MuMiStats.skewness << "\n";
+        outputFile << "  Kurtosis          = " << MuMiStats.kurtosis << "\n\n";
+
+        outputFile << "MEAN PT DIFFERENCE:\n";
+        outputFile << "  Delta Mean pT     = " << ppRefMeanPtDiff << " GeV\n";
+        outputFile << "  Statistical error = " << ppRefMeanPtDiffError << " GeV\n";
+
+        outputFile << "------------------------------------------------------------\n\n";
+        outputFile.flush();
+    
+        delete h_MuPl;
+        delete h_MuMi;
+        delete chain;
+        return;
+    }
+
+    
+    if(dataset.system == CollisionSystem::PbPb){
+
+        double meanPtDiff = meanPtPlus - meanPtMinus;
+        double meanPtDiffError = std::sqrt(std::pow(MuPlStats.meanError, 2) + std::pow(MuMiStats.meanError, 2));
+
+        double deltaMeanPtDiff = meanPtDiff - ppRefMeanPtDiff;
+        double deltaMeanPtDiffError = std::sqrt(std::pow(meanPtDiffError, 2) + std::pow(ppRefMeanPtDiffError, 2));
+
+        // Write results to TXT file.
+        outputFile << "------------------------------------------------------------\n";
+        outputFile << "Dataset: " << dataset.name << "\n";
+        outputFile << "Year: " << dataset.year << "\n";
+        //outputFile << "Trigger applied: " << (dataset.applyTrigger ? "Yes" : "No") << "\n";
+        outputFile << "Centrality: " << static_cast<int>(lowCent) << " - " << static_cast<int>(highCent) << " %\n\n";
+        outputFile << "Number of dimuons in this cBin = " << MuPlStats.N << std::endl;
+
+        outputFile << "MUON PLUS:\n";
+        outputFile << "  Mean pT           = " << MuPlStats.mean << " GeV\n";
+        outputFile << "  Mean error        = " << MuPlStats.meanError << " GeV\n";
+        outputFile << "  Variance          = " << MuPlStats.variance << "\n";
+        outputFile << "  Skewness          = " << MuPlStats.skewness << "\n";
+        outputFile << "  Kurtosis          = " << MuPlStats.kurtosis << "\n\n";
+
+        outputFile << "MUON MINUS:\n";
+        outputFile << "  Mean pT           = " << MuMiStats.mean << " GeV\n";
+        outputFile << "  Mean error        = " << MuMiStats.meanError << " GeV\n";
+        outputFile << "  Variance          = " << MuMiStats.variance << "\n";
+        outputFile << "  Skewness          = " << MuMiStats.skewness << "\n";
+        outputFile << "  Kurtosis          = " << MuMiStats.kurtosis << "\n\n";
+
+        outputFile << "MEAN PT DIFFERENCE:\n";
+        outputFile << "  Delta Mean pT     = " << meanPtDiff << " GeV\n";
+        outputFile << "  Statistical error = " << meanPtDiffError << " GeV\n";
+
+        outputFile << "MEAN PT DIFFERENCE RELATIVE TO ppRef2024:\n";
+        outputFile << "  Delta Mean pT     = " << deltaMeanPtDiff << " GeV\n";
+        outputFile << "  Statistical error = " << deltaMeanPtDiffError << " GeV\n";
+
+        outputFile << "------------------------------------------------------------\n\n";
+        outputFile.flush();
+
+
+        delete h_MuPl;
+        delete h_MuMi;
+        delete chain;
+        return;
+    }
+
+}
+
+std::pair<double, double> GetMean(const std::vector<double>& MuPl_pT_values, const std::vector<double>& MuMi_pT_values){
+
+    //Calculate mean pT and errors from the vectors created on the event loop.
     double meanPtPlus = 0.0;
     double meanPtMinus = 0.0;
     size_t nMuPl = MuPl_pT_values.size();
     size_t nMuMi = MuMi_pT_values.size();
         
-    if(nMuPl != nMuMi){
-        std::cerr << "Error: Number of MuPl and MuMi entries do not match." << std::endl;
-        return;
+    if(nMuPl != nMuMi || nMuPl <= 0 || nMuMi <= 0){//Reality check: the number of MuPl and MuMi entries should be the same and greater than zero.
+        std::cerr << "Error: Number of MuPl and MuMi entries do not match or are non-positive." << std::endl;
+        std::cerr << "Error: Number of MuPl: " << nMuPl << ", Number of MuMi: " << nMuMi << std::endl;
+        return {0.0, 0.0};
     }
 
-    for (const auto& pt : MuPl_pT_values) {
-        meanPtPlus += pt;
-    }
+    for(const auto& pt : MuPl_pT_values) meanPtPlus += pt;
+    for(const auto& pt : MuMi_pT_values) meanPtMinus += pt;
 
-    for (const auto& pt : MuMi_pT_values) {
-        meanPtMinus += pt;
-    }
+    //Calculate the mean of each distribution.
+    meanPtPlus /= nMuPl;
+    meanPtMinus /= nMuMi;
 
-    if(nMuPl > 0 && nMuMi > 0){
-        meanPtPlus /= nMuPl;
-        meanPtMinus /= nMuMi;
-    }
-    else {
-        std::cerr << "Error: No muons found in this centrality bin." << std::endl;
-        return;
-    }
-    
-    //With the mean values we can calculate any other statistic we want.
-    DistributionStatistics MuPlStats = GetStatistics(MuPl_pT_values, meanPtPlus);
-    DistributionStatistics MuMiStats = GetStatistics(MuMi_pT_values, meanPtMinus);
-
-    if(dataset.system == CollisionSystem::ppRef){
-        ppRefMeanPtDiff = meanPtPlus - meanPtMinus;
-        ppRefMeanPtDiffError = std::sqrt(std::pow(MuPlStats.meanError, 2) + std::pow(MuMiStats.meanError, 2));
-    }
-
-    //Compare mean pT from Tree with from struct:
-    std::cout << "Mean pT (Tree): " << meanPtPlus << " (+" << MuPlStats.meanError << ")" << std::endl;
-    std::cout << "Mean pT (Struct): " << MuPlStats.mean << " (+" << MuPlStats.meanError << ")" << std::endl;
-
-    if(dataset.system == CollisionSystem::PbPb){
-
-    }
-
-    delete h_MuPl;
-    delete h_MuMi;
-    delete chain;
+    return{meanPtPlus, meanPtMinus};
 }
 
-DistributionStatistics GetStatistics(const std::vector<double>& values, double mean) {
+MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values, double mean) {
 
-    DistributionStatistics stats{};
+    //Calculates all statistics of interest for the given vector of pT values and the mean.
+    //Returns a MuonPtDistributionStatistics struct with the results.
+
+    MuonPtDistributionStatistics stats{};
 
     const size_t N = values.size();
+    stats.N = N;
 
     //Already calculated mean.
     stats.mean = mean;
@@ -543,4 +668,39 @@ DistributionStatistics GetStatistics(const std::vector<double>& values, double m
     }
 
     return stats;
+}
+
+
+void WriteYearResultsToFile(const Dataset& dataset, double lowCent, double highCent, std::ofstream& outputFile) {
+
+    //Write the results of each year to a separate file.
+
+    // Write results to TXT file.
+    outputFile << "------------------------------------------------------------\n";
+    outputFile << "Dataset: " << dataset.name << "\n";
+    outputFile << "Year: " << dataset.year << "\n";
+    //outputFile << "Trigger applied: " << (dataset.applyTrigger ? "Yes" : "No") << "\n";
+    outputFile << "Centrality: " << static_cast<int>(lowCent) << " - " << static_cast<int>(highCent) << " %\n";
+    outputFile << "Number of dimuons in this cBin = " << MuPlStats.N << "\n\n";
+
+    outputFile << "MUON PLUS:\n";
+    outputFile << "  Mean pT           = " << MuPlStats.mean << " GeV\n";
+    outputFile << "  Mean error        = " << MuPlStats.meanError << " GeV\n";
+    outputFile << "  Variance          = " << MuPlStats.variance << "\n";
+    outputFile << "  Skewness          = " << MuPlStats.skewness << "\n";
+    outputFile << "  Kurtosis          = " << MuPlStats.kurtosis << "\n\n";
+
+    outputFile << "MUON MINUS:\n";
+    outputFile << "  Mean pT           = " << MuMiStats.mean << " GeV\n";
+    outputFile << "  Mean error        = " << MuMiStats.meanError << " GeV\n";
+    outputFile << "  Variance          = " << MuMiStats.variance << "\n";
+    outputFile << "  Skewness          = " << MuMiStats.skewness << "\n";
+    outputFile << "  Kurtosis          = " << MuMiStats.kurtosis << "\n\n";
+
+    outputFile << "MEAN PT DIFFERENCE:\n";
+    outputFile << "  Delta Mean pT     = " << ppRefMeanPtDiff << " GeV\n";
+    outputFile << "  Statistical error = " << ppRefMeanPtDiffError << " GeV\n";
+
+    outputFile << "------------------------------------------------------------\n\n";
+    outputFile.flush();
 }
