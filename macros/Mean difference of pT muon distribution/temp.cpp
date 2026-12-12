@@ -226,7 +226,7 @@ struct FinalResults {
 void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double highCent, std::ofstream& outputFile);
 
 std::pair<double, double> GetMean(const std::vector<double>& MuPl_values, const std::vector<double>& MuMi_values);
-MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values, double mean);
+MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values);
 
 void WriteYearResultsToFile();
 
@@ -474,38 +474,27 @@ void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double hi
 
     }//Exiting event-by-event loop.
 
-    //Print n of dimuons for this centrality bin
-    std::cout << "\n> Number of dimuons in centrality bin " << lowCent << "-" << highCent << "%: " << h_MuPl->GetEntries() << std::endl;
+    int nMuPl = MuPl_pT_values.size();
+    int nMuMi = MuMi_pT_values.size();
 
-    //Calculate mean pT and errors from the vectors created on the event loop.
-    /*double meanPtPlus = 0.0;
-    double meanPtMinus = 0.0;
-    size_t nMuPl = MuPl_pT_values.size();
-    size_t nMuMi = MuMi_pT_values.size();
-        
     if(nMuPl != nMuMi || nMuPl <= 0 || nMuMi <= 0){//Reality check: the number of MuPl and MuMi entries should be the same and greater than zero.
         std::cerr << "Error: Number of MuPl and MuMi entries do not match or are non-positive." << std::endl;
         std::cerr << "Error: Number of MuPl: " << nMuPl << ", Number of MuMi: " << nMuMi << std::endl;
         return;
     }
 
-    for(const auto& pt : MuPl_pT_values) meanPtPlus += pt;
-    for(const auto& pt : MuMi_pT_values) meanPtMinus += pt;
+    //Print n of dimuons for this centrality bin
+    std::cout << "\n> Number of dimuons in centrality bin " << lowCent << "-" << highCent << "%: " << h_MuPl->GetEntries() << std::endl;
 
-    //Calculate the mean of each distribution.
-    meanPtPlus /= nMuPl;
-    meanPtMinus /= nMuMi;
-    //---*/
-    auto [meanPtPlus, meanPtMinus] = GetMean(MuPl_pT_values, MuMi_pT_values);
-
-
-    //With the mean values we can calculate any other statistics we want.
-    MuonPtDistributionStatistics MuPlStats = GetStatistics(MuPl_pT_values, meanPtPlus);
-    MuonPtDistributionStatistics MuMiStats = GetStatistics(MuMi_pT_values, meanPtMinus);
+    
+    //The vectors now contain all the information about the pT distributions of both positive and negative muons FOR THE GIVEN CENTRALITY BIN.
+    //Thus we can calculate the full statistics of the pT distributions with a specified function.
+    MuonPtDistributionStatistics MuPlStats = GetStatistics(MuPl_pT_values);
+    MuonPtDistributionStatistics MuMiStats = GetStatistics(MuMi_pT_values);
     
     if(dataset.system == CollisionSystem::ppRef){
     
-        ppRefMeanPtDiff = meanPtPlus - meanPtMinus;
+        ppRefMeanPtDiff = MuPlStats.mean - MuMiStats.mean;
         ppRefMeanPtDiffError = std::sqrt(std::pow(MuPlStats.meanError, 2) + std::pow(MuMiStats.meanError, 2));
 
         // Write results to TXT file.
@@ -545,7 +534,7 @@ void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double hi
     
     if(dataset.system == CollisionSystem::PbPb){
 
-        double meanPtDiff = meanPtPlus - meanPtMinus;
+        double meanPtDiff = MuPlStats.mean - MuMiStats.mean;
         double meanPtDiffError = std::sqrt(std::pow(MuPlStats.meanError, 2) + std::pow(MuMiStats.meanError, 2));
 
         double deltaMeanPtDiff = meanPtDiff - ppRefMeanPtDiff;
@@ -593,41 +582,24 @@ void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double hi
 
 }
 
-std::pair<double, double> GetMean(const std::vector<double>& MuPl_pT_values, const std::vector<double>& MuMi_pT_values){
 
-    //Calculate mean pT and errors from the vectors created on the event loop.
-    double meanPtPlus = 0.0;
-    double meanPtMinus = 0.0;
-    size_t nMuPl = MuPl_pT_values.size();
-    size_t nMuMi = MuMi_pT_values.size();
-        
-    if(nMuPl != nMuMi || nMuPl <= 0 || nMuMi <= 0){//Reality check: the number of MuPl and MuMi entries should be the same and greater than zero.
-        std::cerr << "Error: Number of MuPl and MuMi entries do not match or are non-positive." << std::endl;
-        std::cerr << "Error: Number of MuPl: " << nMuPl << ", Number of MuMi: " << nMuMi << std::endl;
-        return {0.0, 0.0};
-    }
-
-    for(const auto& pt : MuPl_pT_values) meanPtPlus += pt;
-    for(const auto& pt : MuMi_pT_values) meanPtMinus += pt;
-
-    //Calculate the mean of each distribution.
-    meanPtPlus /= nMuPl;
-    meanPtMinus /= nMuMi;
-
-    return{meanPtPlus, meanPtMinus};
-}
-
-MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values, double mean) {
+MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values) {
 
     //Calculates all statistics of interest for the given vector of pT values and the mean.
     //Returns a MuonPtDistributionStatistics struct with the results.
-
     MuonPtDistributionStatistics stats{};
 
     const size_t N = values.size();
     stats.N = N;
 
-    //Already calculated mean.
+    //Calculate mean pT from the vectors created on the event loop.
+    double mean = 0.0;
+    for(const auto& pt : values) {
+        mean += pt;
+    }
+
+    //Calculate the mean of the distribution.
+    mean /= N;
     stats.mean = mean;
 
     //Accumulators for the central moments.
