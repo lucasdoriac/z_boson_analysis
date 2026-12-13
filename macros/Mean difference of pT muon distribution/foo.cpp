@@ -218,19 +218,23 @@ struct PtDifferenceStruct{
     double meanPtDiffError;
 };
 
-//Array of vectors:
-std::vector<PtDifferenceStruct> MeanPtDiff_ResultsArray[4];
-
 //We make the ppRef struct global:
 PtDifferenceStruct ppRef_PtDifferenceStruct;
+
+//Array of vectors to store the results for each year and centrality bin for PbPb dataset WITHOUT ppRef reference subtraction.
+std::vector<PtDifferenceStruct> MeanPtDiff_ResultsArray[4];
+
+//Final mean pt difference relative to ppRef sample.
+std::vector<PtDifferenceStruct> MeanPtDiff_ResultsArray[4];
 
 
 //---Function declarations
 void CalculateMeanPtDifference(const Dataset& dataset, double lowCent, double highCent);
 MuonPtDistributionStatistics GetStatistics(const std::vector<double>& values);
 void WriteYearResultsToFile();
-void MakeMeanPtDiffPlots_byCentrality();
-//void PlotPtDistributionHistogram();
+void MakePlot_MultiplePads();
+void MakePlot_SinglePad();
+
 
 //---main()
 void foo(){
@@ -258,7 +262,8 @@ void foo(){
 
     }//End of PbPb dataset loop.
 
-    MakeMeanPtDiffPlots_byCentrality();
+    MakePlot_SinglePad();
+    //MakePlot_MultiplePads();
     WriteYearResultsToFile();
 }
 //--
@@ -725,7 +730,263 @@ void WriteYearResultsToFile(){
 }
 
 
-void MakeMeanPtDiffPlots_byCentrality() {
+void MakePlot_SinglePad(){
+
+    //Calculate difference relative to reference sample.
+
+
+
+    const int nYears = 4;
+    const int PbPbYears[nYears] = {2023, 2024, 2025, 2026};
+
+    // Colors and marker styles for each year.
+    const int colors[nYears] = {
+        kRed + 1,
+        kBlue + 1,
+        kGreen + 2,
+        kMagenta + 1
+    };
+
+    const int markerStyles[nYears] = {
+        20, 21, 22, 23
+    };
+
+    const int nPoints = CentralitySet.size();
+
+    // Check that all years have the expected number of centrality bins.
+    for (int yearIndex = 0; yearIndex < nYears; ++yearIndex) {
+
+        if (MeanPtDiff_ResultsArray[yearIndex].size() != nPoints) {
+            cerr << "Error: Number of centrality bins for PbPb "
+                 << PbPbYears[yearIndex]
+                 << " does not match CentralitySet." << endl;
+            return;
+        }
+    }
+
+    // ppRef reference measurement.
+    const double ppRefMean =
+        ppRef_PtDifferenceStruct.meanPtDiff;
+
+    const double ppRefError =
+        ppRef_PtDifferenceStruct.meanPtDiffError;
+
+
+    // Arrays to store the four graphs.
+    TGraphErrors* graphs[nYears];
+
+    // Variables for automatic y-axis range calculation.
+    double yMin = 0.0;
+    double yMax = 0.0;
+    bool firstPoint = true;
+
+
+    // ==========================================================
+    // Create the four TGraphErrors objects.
+    // ==========================================================
+
+    for (int yearIndex = 0; yearIndex < nYears; ++yearIndex) {
+
+        graphs[yearIndex] = new TGraphErrors(nPoints);
+
+        basicGraphFormatting(graphs[yearIndex]);
+
+        graphs[yearIndex]->SetMarkerStyle(markerStyles[yearIndex]);
+        graphs[yearIndex]->SetMarkerSize(1.0);
+        graphs[yearIndex]->SetMarkerColor(colors[yearIndex]);
+        graphs[yearIndex]->SetLineColor(colors[yearIndex]);
+        graphs[yearIndex]->SetLineWidth(2);
+
+        for (int i = 0; i < nPoints; ++i) {
+
+            const auto& results =
+                MeanPtDiff_ResultsArray[yearIndex][i];
+
+            // Calculate the difference relative to ppRef.
+            double meanDiff =
+                results.meanPtDiff - ppRefMean;
+
+            // Propagate statistical uncertainties.
+            double meanError = std::sqrt(
+                std::pow(results.meanPtDiffError, 2) +
+                std::pow(ppRefError, 2)
+            );
+
+            // x-coordinate identifies the centrality bin.
+            double x = i + 1;
+
+            graphs[yearIndex]->SetPoint(i, x, meanDiff);
+            graphs[yearIndex]->SetPointError(i, 0.0, meanError);
+
+            // Update y-axis range.
+            if (firstPoint) {
+                yMin = meanDiff - meanError;
+                yMax = meanDiff + meanError;
+                firstPoint = false;
+            }
+            else {
+                yMin = std::min(yMin, meanDiff - meanError);
+                yMax = std::max(yMax, meanDiff + meanError);
+            }
+        }
+    }
+
+
+    // ==========================================================
+    // Create canvas and frame.
+    // ==========================================================
+
+    TCanvas* c = new TCanvas(
+        "c_MeanPtDiff_byCentrality",
+        "Mean pT difference vs Centrality",
+        1000, 700
+    );
+
+    basicCanvasFormatting(c);
+
+    TH1D* frame = new TH1D(
+        "frame_meanPtDiff_byCentrality",
+        "",
+        nPoints,
+        0.5,
+        nPoints + 0.5
+    );
+
+    basicHistFormatting(frame);
+
+    // Centrality labels.
+    for (int i = 0; i < nPoints; ++i) {
+
+        std::string label = Form(
+            "%.0f-%.0f%%",
+            CentralitySet[i].first,
+            CentralitySet[i].second
+        );
+
+        frame->GetXaxis()->SetBinLabel(i + 1, label.c_str());
+    }
+
+    // Add some margin to the y-axis range.
+    double yRange = yMax - yMin;
+
+    if (yRange == 0.0)
+        yRange = 0.1;
+
+    yMin -= 0.20 * yRange;
+    yMax += 0.20 * yRange;
+
+    // Make sure zero is visible.
+    yMin = std::min(yMin, 0.0);
+    yMax = std::max(yMax, 0.0);
+
+    frame->SetMinimum(yMin);
+    frame->SetMaximum(yMax);
+
+    frame->GetXaxis()->SetTickLength(0.0);
+    frame->GetXaxis()->SetTitle("Centrality bin");
+
+    frame->GetYaxis()->SetTitle(
+        "#Delta #bar{p_{T}}^{PbPb} - #Delta #bar{p_{T}}^{ppRef}"
+    );
+
+    frame->GetYaxis()->CenterTitle(true);
+    frame->GetYaxis()->SetTitleOffset(1.3);
+    frame->GetYaxis()->SetLabelSize(0.03);
+
+    frame->Draw("AXIS");
+
+
+    // ==========================================================
+    // Draw reference line at zero.
+    // ==========================================================
+
+    TLine* zeroLine = new TLine(
+        0.5, 0.0,
+        nPoints + 0.5, 0.0
+    );
+
+    zeroLine->SetLineColor(kGray + 1);
+    zeroLine->SetLineStyle(7);
+    zeroLine->SetLineWidth(2);
+
+    zeroLine->Draw();
+
+
+    // ==========================================================
+    // Draw the four PbPb graphs.
+    // ==========================================================
+
+    TLegend* legend = new TLegend(0.72, 0.68, 0.88, 0.87);
+
+    basicLegendFormatting(legend);
+
+    for (int yearIndex = 0; yearIndex < nYears; ++yearIndex) {
+
+        graphs[yearIndex]->Draw("P SAME");
+
+        std::string legendLabel =
+            "PbPb " + std::to_string(PbPbYears[yearIndex]);
+
+        legend->AddEntry(
+            graphs[yearIndex],
+            legendLabel.c_str(),
+            "p"
+        );
+    }
+
+    legend->Draw();
+
+
+    // ==========================================================
+    // CMS labels and plot specifications.
+    // ==========================================================
+
+    drawLatexText("#bf{CMS}", 0.13, 0.93, 0.042);
+    drawLatexText("#it{Internal}", 0.2, 0.93, 0.034);
+
+    drawLatexText(
+        "p_{T}^{#mu} > 20 GeV, |#eta^{#mu}| < 2.4",
+        0.2, 0.85, 0.03
+    );
+
+    drawLatexText(
+        "60 < M_{#mu#mu} < 120 GeV",
+        0.2, 0.8, 0.03
+    );
+
+
+    // ==========================================================
+    // Save plot.
+    // ==========================================================
+
+    c->Update();
+
+    std::string outputName =
+        "MeanPtDiff_vs_Centrality_byYear" + plot_extension;
+
+    c->SaveAs(outputName.c_str());
+
+
+    // ==========================================================
+    // Clean up.
+    // ==========================================================
+
+    for (int yearIndex = 0; yearIndex < nYears; ++yearIndex)
+        delete graphs[yearIndex];
+
+    delete zeroLine;
+    delete legend;
+    delete frame;
+    delete c;
+
+    cout << "Plot successfully saved to "
+         << outputName << endl;
+
+}
+
+
+
+void MakePlot_MultiplePads(){
 
     const int nYears = 4;
     const int PbPbYears[nYears] = {2023, 2024, 2025, 2026};
@@ -770,8 +1031,13 @@ void MakeMeanPtDiffPlots_byCentrality() {
     double yMax = 0.0;
     bool firstPoint = true;
 
-    double yValues[nYears][nPoints];
-    double yErrors[nYears][nPoints];
+    std::vector<std::vector<double>> yValues(
+        nYears, std::vector<double>(nPoints)
+    );
+
+    std::vector<std::vector<double>> yErrors(
+        nYears, std::vector<double>(nPoints)
+    );
 
     for (int yearIndex = 0; yearIndex < nYears; ++yearIndex) {
 
@@ -994,11 +1260,6 @@ void MakeMeanPtDiffPlots_byCentrality() {
 
         drawLatexText("#bf{CMS}", 0.15, 0.93, 0.045);
         drawLatexText("#it{Internal}", 0.25, 0.93, 0.035);
-
-        drawLatexText(
-            dataSamplesUsed.c_str(),
-            0.55, 0.93, 0.03
-        );
 
         drawLatexText(
             Form("PbPb %d", PbPbYears[yearIndex]),
